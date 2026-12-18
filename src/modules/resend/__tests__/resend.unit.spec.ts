@@ -133,7 +133,7 @@ describe("Resend order emails", () => {
     const [, request] = fetchMock.mock.calls[0]
     const body = JSON.parse(request.body)
     expect(body.subject).toBe("Pedido #42 enviado — Bunker 81")
-    expect(body.html).toContain("Código de rastreio: AA123BR")
+    expect(body.html).toMatch(/Código de rastreio: <strong[^>]*>AA123BR<\/strong>/)
     expect(body.html).toContain("rastreio/AA123BR?x=1&amp;y=2")
     expect(request.headers["Idempotency-Key"]).toBe("order-shipped-customer/ful_1")
   })
@@ -144,5 +144,40 @@ describe("Resend order emails", () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(body.subject).toBe("Pedido #42 separado — Bunker 81")
     expect(body.html).not.toContain("javascript:")
+  })
+
+  test("e-mail do pedido mostra quantidade, preço, entrega e total com a marca", async () => {
+    await service.send({ to: "ana@example.com", channel: "email", template: "order-placed-customer",
+      data: { ...data, shipping_total: 12.5, shipping_name: "PAC", discount_total: 5, total: 157.5 } } as ProviderSendNotificationDTO)
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.html).toContain("BUNKER 81")
+    expect(body.html).toContain("2×")
+    expect(body.html).toMatch(/R\$\s?150,00/)
+    expect(body.html).toContain("Entrega (PAC)")
+    expect(body.html).toMatch(/R\$\s?157,50/)
+    expect(body.html).not.toContain("NaN")
+    expect(body.text).toMatch(/2× Pistola <BB> — R\$\s?150,00/)
+  })
+
+  test("valor ilegível não vira R$ 0,00 nem NaN", async () => {
+    await service.send({ to: "ana@example.com", channel: "email", template: "order-placed-customer",
+      data: { ...data, total: null, items: [{ title: "BB", quantity: null, total: null }] } } as unknown as ProviderSendNotificationDTO)
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.html).not.toContain("NaN")
+    expect(body.html).not.toMatch(/R\$\s?0,00/)
+    expect(body.html).not.toContain("<strong>Total</strong>")
+  })
+
+  test("retirada na loja fala em retirar, não em envio", async () => {
+    await service.send({ to: "ana@example.com", channel: "email", template: "order-placed-customer",
+      data: { ...data, retirada: true, shipping_name: "Retirada na loja", shipping_total: 0 } } as ProviderSendNotificationDTO)
+    await service.send({ to: "ana@example.com", channel: "email", template: "order-fulfilled-customer",
+      data: { ...data, retirada: true } } as ProviderSendNotificationDTO)
+    const [recebido, separado] = fetchMock.mock.calls.map(([, r]) => JSON.parse(r.body))
+    expect(recebido.html).toContain("pronto para retirada na loja")
+    expect(recebido.html).not.toContain("quando ele for enviado")
+    expect(recebido.html).toContain("Grátis")
+    expect(separado.subject).toBe("Pedido #42 pronto para retirada — Bunker 81")
+    expect(separado.html).not.toContain("rastreio")
   })
 })
